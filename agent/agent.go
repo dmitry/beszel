@@ -64,6 +64,7 @@ type Agent struct {
 	storagePoolManager        *StoragePoolManager                                   // Manages storage pool and dataset data
 	packageUpdates            *packageUpdatesManager                                // Checks for pending package updates
 	lastHubRequest            atomic.Int64                                          // Wall clock Unix nanoseconds of the last hub stats request
+	offlineBuffer             *offlineBuffer                                        // Samples collected while the hub is not polling (nil unless OFFLINE_BUFFER is set)
 }
 
 // NewAgent creates a new agent with the given data directory for persisting data.
@@ -183,6 +184,8 @@ func NewAgent(dataDir ...string) (agent *Agent, err error) {
 	}
 
 	agent.packageUpdates = newPackageUpdatesManager(agent.dataDir)
+
+	agent.offlineBuffer = newOfflineBuffer()
 
 	// initialize GPU manager
 	agent.gpuManager, err = NewGPUManager()
@@ -309,6 +312,11 @@ func (a *Agent) gatherStats(options common.DataRequestOptions) *system.CombinedD
 // It runs until ctx is cancelled or the process receives SIGINT or SIGTERM.
 func (a *Agent) Start(ctx context.Context, serverOptions ServerOptions) error {
 	a.keys = serverOptions.Keys
+	if a.offlineBuffer != nil {
+		bufferCtx, stopBuffer := context.WithCancel(ctx)
+		defer stopBuffer()
+		go a.runOfflineBuffer(bufferCtx)
+	}
 	err := a.connectionManager.Start(ctx, serverOptions)
 	if err != nil {
 		a.cleanupSensorShadow()

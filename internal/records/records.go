@@ -57,10 +57,9 @@ type StatsRecord struct {
 	Stats []byte `db:"stats"`
 }
 
-// Create longer records by averaging shorter records
-func (rm *RecordManager) CreateLongerRecords() {
-	now := time.Now().UTC()
-	longerRecordData := []LongerRecordData{
+// longerRecordTiers lists how each record type is built from the next shorter one.
+func longerRecordTiers() []LongerRecordData {
+	return []LongerRecordData{
 		{
 			shorterType: "1m",
 			// change to 9 from 10 to allow edge case timing or short pauses
@@ -93,6 +92,12 @@ func (rm *RecordManager) CreateLongerRecords() {
 			longerTimeDuration: -24 * time.Hour,
 		},
 	}
+}
+
+// Create longer records by averaging shorter records
+func (rm *RecordManager) CreateLongerRecords() {
+	now := time.Now().UTC()
+	longerRecordData := longerRecordTiers()
 	// wrap the operations in a transaction
 	// Pocketbase cron does not handle errors, log them here.
 	err := rm.app.RunInTransaction(func(txApp core.App) error {

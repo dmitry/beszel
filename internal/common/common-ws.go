@@ -32,6 +32,8 @@ const (
 	GetSystemdLogs
 	// Request live details for a Proxmox VE guest from the agent.
 	GetProxmoxGuestDetails
+	// Request samples the agent buffered while the hub was not polling it.
+	GetBufferedData
 	// Add new actions here...
 )
 
@@ -72,6 +74,12 @@ type FingerprintResponse struct {
 type DataRequestOptions struct {
 	CacheTimeMs    uint16 `cbor:"0,keyasint"`
 	IncludeDetails bool   `cbor:"1,keyasint"`
+}
+
+// BufferedDataRequest asks the agent for its next batch of buffered samples.
+// Ack is the time (unix ms) of the last sample the hub stored, so the agent can drop it and older ones.
+type BufferedDataRequest struct {
+	Ack int64 `cbor:"0,keyasint,omitempty"`
 }
 
 type ZfsDataRequest struct {

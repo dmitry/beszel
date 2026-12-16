@@ -193,6 +193,13 @@ func (sys *System) update() error {
 	migrateDeprecatedFields(data, !sys.detailsFetched.Load())
 	sys.data = data
 
+	// Fill the gap with samples the agent buffered while the hub could not reach it.
+	// Do it before saving the live sample: the web UI only loads records newer than
+	// the last one it has, so it must not see the live record first.
+	if data.Info.Buffered > 0 {
+		sys.fetchBufferedData()
+	}
+
 	// create system records
 	_, err = sys.createRecords(data)
 

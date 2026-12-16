@@ -226,6 +226,8 @@ type Info struct {
 	Containers []uint16 `json:"cn,omitempty" cbor:"30,keyasint,omitempty"`
 	// LastSeen is the unix time the hub last saved data from the agent. Set by the hub, never sent by the agent.
 	LastSeen int64 `json:"ls,omitzero" cbor:"-"`
+	// Buffered is the number of samples the agent collected while the hub was not polling it (OFFLINE_BUFFER).
+	Buffered uint32 `json:"-" cbor:"31,keyasint,omitempty"`
 }
 
 // Data that does not change during process lifetime and is not needed in All Systems table
@@ -243,6 +245,13 @@ type Details struct {
 	SmartInterval time.Duration `cbor:"10,keyasint,omitempty"`
 	ZfsInterval   time.Duration `cbor:"11,keyasint,omitempty"` // interval for ZFS detail refresh
 	Sockets       int           `cbor:"12,keyasint,omitempty"` // physical CPU packages, 0 if unknown
+}
+
+// BufferedSample is a 1m sample the agent collected while the hub was not polling it.
+type BufferedSample struct {
+	Time       int64              `cbor:"0,keyasint"` // unix milliseconds
+	Stats      Stats              `cbor:"1,keyasint"`
+	Containers []*container.Stats `cbor:"2,keyasint,omitempty"`
 }
 
 // Final data structure to return to the hub

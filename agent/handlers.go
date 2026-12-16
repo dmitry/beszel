@@ -61,6 +61,7 @@ func NewHandlerRegistry() *HandlerRegistry {
 	registry.Register(common.GetZfsData, &GetZfsDataHandler{})
 	registry.Register(common.GetPackageUpdates, &GetPackageUpdatesHandler{})
 	registry.Register(common.GetProxmoxGuestDetails, &GetProxmoxGuestDetailsHandler{})
+	registry.Register(common.GetBufferedData, &GetBufferedDataHandler{})
 
 	return registry
 }
@@ -110,7 +111,21 @@ func (h *GetDataHandler) Handle(hctx *HandlerContext) error {
 	// Set the transport on the response copy, not on the cached data.
 	response := *sysStats
 	response.Info.ConnectionType = hctx.ConnectionType
+	response.Info.Buffered = uint32(hctx.Agent.offlineBuffer.len())
 	return hctx.SendResponse(&response, hctx.RequestID)
+}
+
+////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////
+
+// GetBufferedDataHandler returns samples collected while the hub was not polling.
+// Each request drops the samples the hub acknowledged and returns the next batch.
+type GetBufferedDataHandler struct{}
+
+func (h *GetBufferedDataHandler) Handle(hctx *HandlerContext) error {
+	var req common.BufferedDataRequest
+	_ = cbor.Unmarshal(hctx.Request.Data, &req)
+	return hctx.SendResponse(hctx.Agent.offlineBuffer.next(req.Ack, offlineBufferBatch), hctx.RequestID)
 }
 
 ////////////////////////////////////////////////////////////////////////////
