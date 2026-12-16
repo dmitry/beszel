@@ -27,6 +27,7 @@ import (
 	"github.com/henrygd/beszel/internal/hub/systems"
 	"github.com/henrygd/beszel/internal/hub/transport"
 	"github.com/henrygd/beszel/internal/hub/utils"
+	"github.com/henrygd/beszel/internal/records"
 )
 
 // UpdateInfo holds information about the latest update check
@@ -245,13 +246,19 @@ func (h *Hub) getInfo(e *core.RequestEvent) error {
 		Key         string `json:"key"`
 		Version     string `json:"v"`
 		CheckUpdate bool   `json:"cu"`
+		// Retention is how long each stats record type is kept, in seconds
+		Retention map[string]int64 `json:"rt"`
 	}
 	h.sshKeyMu.Lock()
 	pubKey := h.pubKey
 	h.sshKeyMu.Unlock()
 	info := infoResponse{
-		Key:     pubKey,
-		Version: beszel.Version,
+		Key:       pubKey,
+		Version:   beszel.Version,
+		Retention: make(map[string]int64, len(records.RecordTypes)),
+	}
+	for _, recordType := range records.RecordTypes {
+		info.Retention[recordType] = int64(records.Retention(recordType).Seconds())
 	}
 	if optIn, _ := utils.GetEnv("CHECK_UPDATES"); optIn == "true" {
 		info.CheckUpdate = true

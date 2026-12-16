@@ -65,29 +65,15 @@ func deleteOldSystemStats(app core.App) error {
 	// Collections to process
 	collections := [4]string{"system_stats", "container_stats", "network_monitor_stats", "pve_stats"}
 
-	// Record types and their retention periods
-	type RecordDeletionData struct {
-		recordType string
-		retention  time.Duration
-	}
-	recordData := []RecordDeletionData{
-		{recordType: "1m", retention: time.Hour},             // 1 hour
-		{recordType: "10m", retention: 12 * time.Hour},       // 12 hours
-		{recordType: "20m", retention: 24 * time.Hour},       // 1 day
-		{recordType: "120m", retention: 7 * 24 * time.Hour},  // 7 days
-		{recordType: "480m", retention: 30 * 24 * time.Hour}, // 30 days
-		{recordType: "24h", retention: 5 * 365 * 24 * time.Hour}, // 5 years
-	}
-
 	now := time.Now().UTC()
 	db := app.DB()
 
 	for _, collection := range collections {
 		query := db.Delete(collection, dbx.NewExp("type={:type} AND created<{:created}"))
-		for _, rd := range recordData {
+		for _, recordType := range RecordTypes {
 			if _, err := query.Bind(dbx.Params{
-				"type":    rd.recordType,
-				"created": getCreatedTimeField(collection, now.Add(-rd.retention)),
+				"type":    recordType,
+				"created": getCreatedTimeField(collection, now.Add(-Retention(recordType))),
 			}).Execute(); err != nil {
 				return fmt.Errorf("failed to delete from %s: %v", collection, err)
 			}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/henrygd/beszel/internal/entities/container"
 	"github.com/henrygd/beszel/internal/entities/system"
 	"github.com/henrygd/beszel/internal/entities/systemd"
+	"github.com/henrygd/beszel/internal/records"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -46,7 +48,7 @@ func registerTools(app core.App, server *mcpsdk.Server) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name: "get_system_stats",
 		Description: "Get historical metrics for one system over a time range. " +
-			"Records are stored at 1m, 10m, 20m, 120m, 480m and 24h resolutions, kept for 1h, 12h, 24h, 7d, 30d and 5 years respectively. " +
+			"Records are stored at 1m, 10m, 20m, 120m, 480m and 24h resolutions, kept by default for 1h, 12h, 24h, 7d, 30d and 5 years respectively (the hub may keep them longer). " +
 			"The range covers hours ending at until (default now), so a past incident can be inspected with e.g. hours=2 and until set shortly after it; " +
 			"by default the finest resolution still holding the start of the range is used. " +
 			"Samples are averages over each record's interval; the summary's max CPU, memory, bandwidth and disk I/O values are the peaks within those intervals, " +
@@ -432,23 +434,45 @@ type getSystemStatsParams struct {
 	historyParams
 }
 
-// statsPeriods lists the stored system_stats resolutions with their retention
-// (see records.deleteOldSystemStats), from finest to coarsest.
-var statsPeriods = []struct {
+// statsPeriod is a stored system_stats resolution with its retention.
+type statsPeriod struct {
 	period    string
 	retention time.Duration
 	label     string // human readable retention
-}{
-	{"1m", time.Hour, "1 hour"},
-	{"10m", 12 * time.Hour, "12 hours"},
-	{"20m", 24 * time.Hour, "24 hours"},
-	{"120m", 7 * 24 * time.Hour, "7 days"},
-	{"480m", 30 * 24 * time.Hour, "30 days"},
-	{"24h", 5 * 365 * 24 * time.Hour, "5 years"},
 }
 
-// maxStatsHours is the longest lookback, matching the 24h retention.
-const maxStatsHours = 5 * 365 * 24
+// statsPeriods lists the stored resolutions with their retention (see
+// records.Retention), from finest to coarsest.
+func statsPeriods() []statsPeriod {
+	periods := make([]statsPeriod, 0, len(records.RecordTypes))
+	for _, recordType := range records.RecordTypes {
+		keep := records.Retention(recordType)
+		periods = append(periods, statsPeriod{recordType, keep, retentionLabel(keep)})
+	}
+	return periods
+}
+
+// retentionLabel formats a retention as hours, days or years.
+func retentionLabel(d time.Duration) string {
+	unit, size := "hour", time.Hour
+	switch {
+	case d >= 365*24*time.Hour:
+		unit, size = "year", 365*24*time.Hour
+	case d >= 48*time.Hour:
+		unit, size = "day", 24*time.Hour
+	}
+	count := strconv.FormatFloat(math.Round(float64(d)/float64(size)*10)/10, 'f', -1, 64)
+	if count != "1" {
+		unit += "s"
+	}
+	return count + " " + unit
+}
+
+// maxStatsHours is the longest lookback, matching the coarsest retention.
+func maxStatsHours() float64 {
+	periods := statsPeriods()
+	return periods[len(periods)-1].retention.Hours()
+}
 
 type systemStats struct {
 	System  string        `json:"system"`
@@ -465,13 +489,14 @@ type systemStats struct {
 // finest resolution whose retention reaches back far enough is used (like the
 // web UI chart ranges).
 func resolvePeriod(period string, reach time.Duration) (string, time.Duration, string, error) {
-	for _, p := range statsPeriods {
+	periods := statsPeriods()
+	for _, p := range periods {
 		if period == p.period || (period == "" && reach <= p.retention) {
 			return p.period, p.retention, p.label, nil
 		}
 	}
 	if period == "" {
-		last := statsPeriods[len(statsPeriods)-1]
+		last := periods[len(periods)-1]
 		return last.period, last.retention, last.label, nil
 	}
 	return "", 0, "", fmt.Errorf("invalid period %q: must be one of 1m, 10m, 20m, 120m, 480m, 24h", period)
@@ -495,7 +520,7 @@ func (p historyParams) resolve(now time.Time) (statsRange, error) {
 	if hours <= 0 {
 		hours = 24
 	}
-	hours = min(hours, maxStatsHours)
+	hours = min(hours, maxStatsHours())
 	to := now
 	if p.Until != "" {
 		until, err := time.Parse(time.RFC3339, p.Until)

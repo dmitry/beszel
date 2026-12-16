@@ -3,6 +3,8 @@
 package records
 
 import (
+	"sync"
+
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
@@ -19,4 +21,9 @@ func DeleteOldAlertsHistory(app core.App, countToKeep, countBeforeDeletion int) 
 // TwoDecimals exposes twoDecimals for testing
 func TwoDecimals(value float64) float64 {
 	return twoDecimals(value)
+}
+
+// ResetRetention makes Retention reread the RETENTION_* settings on its next call.
+func ResetRetention() {
+	retentionOnce = sync.Once{}
 }
