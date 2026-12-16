@@ -185,7 +185,7 @@ func NewAgent(dataDir ...string) (agent *Agent, err error) {
 
 	agent.packageUpdates = newPackageUpdatesManager(agent.dataDir)
 
-	agent.offlineBuffer = newOfflineBuffer()
+	agent.offlineBuffer = newOfflineBuffer(agent.dataDir)
 
 	// initialize GPU manager
 	agent.gpuManager, err = NewGPUManager()
@@ -207,10 +207,15 @@ func (a *Agent) markHubRequest() {
 	a.lastHubRequest.Store(time.Now().UnixNano())
 }
 
-// hubIdleFor reports whether the hub hasn't requested stats for at least d.
+// hubIdle returns how long ago the hub last requested stats.
 // Wall time counts host suspend toward idle.
+func (a *Agent) hubIdle() time.Duration {
+	return time.Duration(time.Now().UnixNano() - a.lastHubRequest.Load())
+}
+
+// hubIdleFor reports whether the hub hasn't requested stats for at least d.
 func (a *Agent) hubIdleFor(d time.Duration) bool {
-	return time.Now().UnixNano()-a.lastHubRequest.Load() >= int64(d)
+	return a.hubIdle() >= d
 }
 
 func (a *Agent) gatherStats(options common.DataRequestOptions) *system.CombinedData {
@@ -314,8 +319,16 @@ func (a *Agent) Start(ctx context.Context, serverOptions ServerOptions) error {
 	a.keys = serverOptions.Keys
 	if a.offlineBuffer != nil {
 		bufferCtx, stopBuffer := context.WithCancel(ctx)
-		defer stopBuffer()
-		go a.runOfflineBuffer(bufferCtx)
+		bufferDone := make(chan struct{})
+		go func() {
+			defer close(bufferDone)
+			a.runOfflineBuffer(bufferCtx)
+		}()
+		// wait for the buffer to be saved before the agent exits
+		defer func() {
+			stopBuffer()
+			<-bufferDone
+		}()
 	}
 	err := a.connectionManager.Start(ctx, serverOptions)
 	if err != nil {

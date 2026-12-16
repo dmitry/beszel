@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/henrygd/beszel/internal/common"
@@ -106,6 +107,10 @@ func (h *GetDataHandler) Handle(hctx *HandlerContext) error {
 	_ = cbor.Unmarshal(hctx.Request.Data, &options)
 
 	hctx.Agent.markHubRequest()
+	// the hub saves a record from each regular poll, which covers samples the agent just took
+	if options.CacheTimeMs == defaultDataCacheTimeMs {
+		hctx.Agent.offlineBuffer.hubPolled(time.Now())
+	}
 	sysStats := hctx.Agent.gatherStats(options)
 	// Cached stats may be shared by concurrent SSH and WebSocket requests.
 	// Set the transport on the response copy, not on the cached data.
