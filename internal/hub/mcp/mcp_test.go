@@ -657,12 +657,12 @@ func TestMcpBearerPrefix(t *testing.T) {
 func TestMcpStatsHoursClamp(t *testing.T) {
 	_, user, _, server, _ := setupHub(t)
 	session := mcpClient(t, server.URL, user.Token)
-	data := callTool(t, session, "get_system_stats", map[string]any{"system": "user-system-1", "hours": 1000})
-	// lookback is clamped to 720 hours (480m retention)
-	require.Equal(t, "480m", data["period"])
+	data := callTool(t, session, "get_system_stats", map[string]any{"system": "user-system-1", "hours": 50000})
+	// lookback is clamped to 43800 hours (24h retention)
+	require.Equal(t, "24h", data["period"])
 	from, err := time.Parse(time.RFC3339, data["from"].(string))
 	require.NoError(t, err)
-	require.WithinDuration(t, from, time.Now().UTC().Add(-720*time.Hour), 5*time.Minute)
+	require.WithinDuration(t, from, time.Now().UTC().Add(-43800*time.Hour), 5*time.Minute)
 }
 
 func TestMcpStatsDefaultPeriod(t *testing.T) {
@@ -683,6 +683,8 @@ func TestMcpStatsDefaultPeriod(t *testing.T) {
 		{168, "120m"},
 		{169, "480m"},
 		{720, "480m"},
+		{721, "24h"},
+		{43800, "24h"},
 	} {
 		args := map[string]any{"system": "user-system-1"}
 		if tc.hours != nil {
@@ -743,15 +745,15 @@ func TestMcpStatsUntil(t *testing.T) {
 
 	// a range older than any retention holds no data
 	data = callTool(t, session, "get_system_stats", map[string]any{
-		"system": "user-system-1", "until": now.Add(-40 * 24 * time.Hour).Format(time.RFC3339),
+		"system": "user-system-1", "until": now.Add(-6 * 365 * 24 * time.Hour).Format(time.RFC3339),
 	})
-	require.Equal(t, "480m", data["period"])
+	require.Equal(t, "24h", data["period"])
 	require.Contains(t, data["note"], "so this range holds no data")
 	require.Equal(t, []any{}, data["samples"])
 
 	// a range partly older than the auto-selected period's retention is shortened
 	data = callTool(t, session, "get_system_stats", map[string]any{
-		"system": "user-system-1", "hours": 720, "until": now.Add(-24 * time.Hour).Format(time.RFC3339),
+		"system": "user-system-1", "period": "480m", "hours": 720, "until": now.Add(-24 * time.Hour).Format(time.RFC3339),
 	})
 	require.Equal(t, "480m", data["period"])
 	require.Contains(t, data["note"], "records are only kept for 30 days, so the range was shortened")

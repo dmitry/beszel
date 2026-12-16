@@ -24,7 +24,8 @@ import (
 //
 // Lookbacks are limited to the retention of each stats period, so normal
 // queries return at most ~90 samples (e.g. 480m over 30 days, 120m over 7
-// days); maxSamples is a backstop in case retention or record intervals change.
+// days); maxSamples is a backstop for long 24h ranges and in case retention or
+// record intervals change.
 const (
 	maxSamples     = 400
 	maxListRecords = 200
@@ -45,7 +46,7 @@ func registerTools(app core.App, server *mcpsdk.Server) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name: "get_system_stats",
 		Description: "Get historical metrics for one system over a time range. " +
-			"Records are stored at 1m, 10m, 20m, 120m and 480m resolutions, kept for 1h, 12h, 24h, 7d and 30d respectively. " +
+			"Records are stored at 1m, 10m, 20m, 120m, 480m and 24h resolutions, kept for 1h, 12h, 24h, 7d, 30d and 5 years respectively. " +
 			"The range covers hours ending at until (default now), so a past incident can be inspected with e.g. hours=2 and until set shortly after it; " +
 			"by default the finest resolution still holding the start of the range is used. " +
 			"Samples are averages over each record's interval; the summary's max CPU, memory, bandwidth and disk I/O values are the peaks within those intervals, " +
@@ -421,8 +422,8 @@ func systemCurrentFromStats(record *core.Record) (*systemCurrent, error) {
 
 // historyParams are the time range params of the history tools.
 type historyParams struct {
-	Period string  `json:"period,omitzero" jsonschema:"record resolution: one of 1m, 10m, 20m, 120m or 480m (default: the finest resolution that still holds the start of the range)"`
-	Hours  float64 `json:"hours,omitzero" jsonschema:"length of the range in hours, ending at until (1-720, default 24)"`
+	Period string  `json:"period,omitzero" jsonschema:"record resolution: one of 1m, 10m, 20m, 120m, 480m or 24h (default: the finest resolution that still holds the start of the range)"`
+	Hours  float64 `json:"hours,omitzero" jsonschema:"length of the range in hours, ending at until (1-43800, default 24)"`
 	Until  string  `json:"until,omitzero" jsonschema:"end of the range as an RFC3339 time, e.g. 2026-01-02T15:04:05Z (default: now)"`
 }
 
@@ -443,10 +444,11 @@ var statsPeriods = []struct {
 	{"20m", 24 * time.Hour, "24 hours"},
 	{"120m", 7 * 24 * time.Hour, "7 days"},
 	{"480m", 30 * 24 * time.Hour, "30 days"},
+	{"24h", 5 * 365 * 24 * time.Hour, "5 years"},
 }
 
-// maxStatsHours is the longest lookback, matching the 480m retention.
-const maxStatsHours = 720
+// maxStatsHours is the longest lookback, matching the 24h retention.
+const maxStatsHours = 5 * 365 * 24
 
 type systemStats struct {
 	System  string        `json:"system"`
@@ -472,7 +474,7 @@ func resolvePeriod(period string, reach time.Duration) (string, time.Duration, s
 		last := statsPeriods[len(statsPeriods)-1]
 		return last.period, last.retention, last.label, nil
 	}
-	return "", 0, "", fmt.Errorf("invalid period %q: must be one of 1m, 10m, 20m, 120m, 480m", period)
+	return "", 0, "", fmt.Errorf("invalid period %q: must be one of 1m, 10m, 20m, 120m, 480m, 24h", period)
 }
 
 // statsRange is the resolved time range and resolution of a history query.
