@@ -440,11 +440,11 @@ interface XAxisData {
 	domain: [number, number]
 }
 
-const xAxisCache = new Map<ChartTimes, XAxisData>()
+const xAxisCache = new Map<string, XAxisData>()
 
-function createXAxisData(chartTime: ChartTimes): XAxisData {
+function createXAxisData(chartTime: ChartTimes, chartEnd?: number): XAxisData {
 	// console.log("Creating XAxis for", chartTime, new Date())
-	const axisEndTime = Date.now() + 500
+	const axisEndTime = chartEnd ?? Date.now() + 500
 	const axisEndDate = new Date(axisEndTime)
 	const startTime = chartTimeData[chartTime].getOffset(axisEndDate)
 	const ticks = timeTicks(startTime, axisEndDate, chartTimeData[chartTime].ticks ?? 12).map((date) => date.getTime())
@@ -469,9 +469,19 @@ function createXAxisData(chartTime: ChartTimes): XAxisData {
 	}
 }
 
-function xAxis(chartTime: ChartTimes, lastCreated?: number) {
+function xAxis(chartTime: ChartTimes, lastCreated?: number, chartEnd?: number) {
 	if (!lastCreated) {
 		return null
+	}
+	// an earlier period has a fixed axis
+	if (chartEnd !== undefined) {
+		const key = `${chartTime}:${chartEnd}`
+		let axisData = xAxisCache.get(key)
+		if (!axisData) {
+			axisData = createXAxisData(chartTime, chartEnd)
+			xAxisCache.set(key, axisData)
+		}
+		return axisData.el
 	}
 	const cachedAxis = xAxisCache.get(chartTime)
 

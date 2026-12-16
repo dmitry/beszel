@@ -527,6 +527,8 @@ export interface ChartOptions {
 	agentVersion: SemVer
 	orientation: "right" | "left"
 	chartTime: ChartTimes
+	/** End of the chart range in ms when viewing an earlier period */
+	chartEnd?: number
 }
 
 export interface ChartData extends ChartOptions {
@@ -777,6 +779,7 @@ export interface BeszelInfo {
 	key: string // public key
 	v: string // version
 	cu: boolean // check updates
+	rt?: Record<string, number> // retention of each stats record type in seconds
 }
 
 export interface UpdateInfo {

@@ -10,6 +10,7 @@ import {
 	MonitorIcon,
 } from "lucide-react"
 import { useMemo } from "react"
+import ChartPeriodNav from "@/components/charts/chart-period-nav"
 import ChartTimeSelect from "@/components/charts/chart-time-select"
 import { Card } from "@/components/ui/card"
 import { getDistro } from "@/components/ui/distro-icons"
@@ -199,6 +200,7 @@ export default function InfoBar({
 					</div>
 				</div>
 				<div className="xl:ms-auto flex items-center gap-2 max-sm:-mb-1">
+					<ChartPeriodNav />
 					<ChartTimeSelect className="w-full xl:w-40" agentVersion={chartData.agentVersion} />
 					<ViewMenu
 						grid={grid}

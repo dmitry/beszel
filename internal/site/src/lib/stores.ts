@@ -43,6 +43,12 @@ export const defaultChartTime: ChartTimes = "1h"
 /** Chart time period */
 export const $chartTime = atom<ChartTimes>(defaultChartTime)
 
+/** End of the chart range in ms when viewing an earlier period, or undefined for the latest data */
+export const $chartEnd = atom<number | undefined>()
+
+/** How long the hub keeps each stats record type, in seconds */
+export const $retention = atom<Record<string, number>>({})
+
 /** Whether to display average or max chart values */
 export const $maxValues = atom(false)
 

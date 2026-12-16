@@ -60,15 +60,25 @@ export async function getStats<
 	systemId: string,
 	chartTime: ChartTimes,
 	cachedStats?: { created: string | number | null }[],
-	createdIsNumber?: boolean
+	createdIsNumber?: boolean,
+	/** Record type to load instead of the chart time's own, and the range for an earlier period */
+	range?: { type: string; start?: Date; end?: Date }
 ): Promise<T[]> {
 	const lastCached = cachedStats?.at(-1)?.created as number
+	const start = lastCached ? new Date(lastCached + 1000) : range?.start
+	let filter = "system={:id} && created > {:created} && type={:type}"
+	const params: Record<string, string | number> = {
+		id: systemId,
+		created: getPbTimestamp(chartTime, start, createdIsNumber),
+		type: range?.type ?? chartTimeData[chartTime].type,
+	}
+	// pb.filter can't take undefined values
+	if (range?.end) {
+		filter += " && created <= {:end}"
+		params.end = getPbTimestamp(chartTime, range.end, createdIsNumber)
+	}
 	return await pb.collection<T>(collection).getFullList({
-		filter: pb.filter("system={:id} && created > {:created} && type={:type}", {
-			id: systemId,
-			created: getPbTimestamp(chartTime, lastCached ? new Date(lastCached + 1000) : undefined, createdIsNumber),
-			type: chartTimeData[chartTime].type,
-		}),
+		filter: pb.filter(filter, params),
 		fields: "created,stats",
 		sort: "created",
 	})

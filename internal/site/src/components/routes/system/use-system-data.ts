@@ -8,6 +8,7 @@ import { SystemStatus } from "@/lib/enums"
 import {
 	$allSystemsById,
 	$allSystemsByName,
+	$chartEnd,
 	$chartSync,
 	$chartTime,
 	$containerFilter,
@@ -16,10 +17,12 @@ import {
 	$direction,
 	$maxValues,
 	$proxmoxFilter,
+	$retention,
 	$systems,
 	$userSettings,
 	getUserChartTime,
 } from "@/lib/stores"
+import { getChartRecordType } from "@/lib/chart-record-type"
 import { chartTimeData, listen, parseSemVer } from "@/lib/utils"
 import type {
 	ChartData,
@@ -51,6 +54,8 @@ export function useSystemData(id: string) {
 	const direction = useStore($direction)
 	const systems = useStore($systems)
 	const chartTime = useStore($chartTime)
+	const chartEnd = useStore($chartEnd)
+	const retention = useStore($retention)
 	const maxValues = useStore($maxValues)
 	const chartSync = useStore($chartSync)
 	const [grid, _setGrid] = useState<boolean>(
@@ -114,6 +119,7 @@ export function useSystemData(id: string) {
 		return () => {
 			if (!persistChartTime.current) {
 				$chartTime.set(getUserChartTime())
+				$chartEnd.set(undefined)
 			}
 			persistChartTime.current = false
 			setSystemStats([])
@@ -215,6 +221,7 @@ export function useSystemData(id: string) {
 		if (!system.id || chartTime !== "1m") {
 			return
 		}
+		$chartEnd.set(undefined)
 		if (system.status !== SystemStatus.Up || parseSemVer(system?.info?.v).minor < 13) {
 			$chartTime.set("1h")
 			return
@@ -275,6 +282,7 @@ export function useSystemData(id: string) {
 			systemStats,
 			containerData,
 			chartTime,
+			chartEnd,
 			orientation: direction === "rtl" ? "right" : "left",
 			agentVersion,
 		}
@@ -287,16 +295,26 @@ export function useSystemData(id: string) {
 	// get stats when system "changes." (Not just system to system,
 	// also when new info comes in via systemManager realtime connection, indicating an update)
 	useEffect(() => {
+		// an earlier period is loaded by the effect below and doesn't follow updates
+		if (chartEnd !== undefined) {
+			return
+		}
 		const requestId = ++statsRequestId.current
 		if (!system.id || !chartTime || chartTime === "1m") {
 			return
 		}
 
 		const systemId = system.id
-		const { expectedInterval, maxPoints = 100 } = chartTimeData[chartTime]
-		const ss_cache_key = `${systemId}_${chartTime}_system_stats`
-		const cs_cache_key = `${systemId}_${chartTime}_container_stats`
-		const ps_cache_key = `${systemId}_${chartTime}_pve_stats`
+		const now = new Date()
+		const { type, expectedInterval, maxPoints } = getChartRecordType(
+			chartTimeData[chartTime],
+			chartTimeData[chartTime].getOffset(now),
+			now,
+			retention
+		)
+		const ss_cache_key = `${systemId}_${chartTime}_${type}_system_stats`
+		const cs_cache_key = `${systemId}_${chartTime}_${type}_container_stats`
+		const ps_cache_key = `${systemId}_${chartTime}_${type}_pve_stats`
 
 		const cachedSystemStats = cache.get(ss_cache_key) as SystemStatsRecord[] | undefined
 		const cachedContainerData = cache.get(cs_cache_key) as ChartData["containerData"] | undefined
@@ -318,12 +336,13 @@ export function useSystemData(id: string) {
 			setChartLoading(true)
 		}
 
+		const range = { type }
 		Promise.allSettled([
-			getStats<SystemStatsRecord>("system_stats", systemId, chartTime, cachedSystemStats),
-			getStats<ContainerStatsRecord>("container_stats", systemId, chartTime, cachedContainerData),
+			getStats<SystemStatsRecord>("system_stats", systemId, chartTime, cachedSystemStats, false, range),
+			getStats<ContainerStatsRecord>("container_stats", systemId, chartTime, cachedContainerData, false, range),
 			// skip the request for systems without Proxmox configured
 			system.info?.pvc || cachedPveData?.length
-				? getStats<PveStatsRecord>("pve_stats", systemId, chartTime, cachedPveData)
+				? getStats<PveStatsRecord>("pve_stats", systemId, chartTime, cachedPveData, false, range)
 				: Promise.resolve([] as PveStatsRecord[]),
 		]).then(([systemStats, containerStats, pveStats]) => {
 			// Ignore responses for a previous system or chart time
@@ -350,12 +369,42 @@ export function useSystemData(id: string) {
 			// make new proxmox stats
 			let pveData = (cache.get(ps_cache_key) || []) as ChartData["containerData"]
 			if (pveStats.status === "fulfilled" && pveStats.value.length) {
-				pveData = appendData(pveData, makePveData(pveStats.value), expectedInterval, 100)
+				pveData = appendData(pveData, makePveData(pveStats.value), expectedInterval, maxPoints)
 				cache.set(ps_cache_key, pveData)
 			}
 			setPveData(pveData)
 		})
-	}, [system, chartTime])
+	}, [system, chartTime, chartEnd, retention])
+
+	// get stats for an earlier period, with the finest records the hub still keeps for it
+	useEffect(() => {
+		if (!system.id || chartEnd === undefined || chartTime === "1m") {
+			return
+		}
+		const requestId = ++statsRequestId.current
+		const systemId = system.id
+		const end = new Date(chartEnd)
+		const start = chartTimeData[chartTime].getOffset(end)
+		const { type, expectedInterval, maxPoints } = getChartRecordType(chartTimeData[chartTime], start, end, retention)
+		const range = { type, start, end }
+		setChartLoading(true)
+		Promise.allSettled([
+			getStats<SystemStatsRecord>("system_stats", systemId, chartTime, undefined, false, range),
+			getStats<ContainerStatsRecord>("container_stats", systemId, chartTime, undefined, false, range),
+			system.info?.pvc
+				? getStats<PveStatsRecord>("pve_stats", systemId, chartTime, undefined, false, range)
+				: Promise.resolve([] as PveStatsRecord[]),
+		]).then(([systemStats, containerStats, pveStats]) => {
+			if (requestId !== statsRequestId.current) {
+				return
+			}
+			setChartLoading(false)
+			const value = <T>(result: PromiseSettledResult<T[]>) => (result.status === "fulfilled" ? result.value : [])
+			setSystemStats(appendData([], value(systemStats), expectedInterval, maxPoints))
+			setContainerData(appendData([], makeContainerData(value(containerStats)), expectedInterval, maxPoints))
+			setPveData(appendData([], makePveData(value(pveStats)), expectedInterval, maxPoints))
+		})
+	}, [system.id, chartTime, chartEnd, retention])
 
 	// keyboard navigation between systems
 	// in tabs mode: arrow keys switch tabs, shift+arrow switches systems

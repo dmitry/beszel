@@ -7,6 +7,8 @@ type ChartInput<Sample, Point> = {
 	points: Point[] | undefined
 	maxToggled: boolean | undefined
 	chartTime: ChartTimes
+	/** End of the chart range in ms when viewing an earlier period */
+	chartEnd?: number
 }
 
 type ChartSnapshot<Sample, Point> = ChartInput<Sample, Point> & {
@@ -36,7 +38,7 @@ export function getChartSnapshot<Sample extends { created: number }, Point>(
 	if (!visible && previous && (previous.data.length > 0 || current.data.length === 0)) {
 		return previous
 	}
-	const axis = xAxis(current.chartTime, current.data.at(-1)?.created)
+	const axis = xAxis(current.chartTime, current.data.at(-1)?.created, current.chartEnd)
 	// Reuse the clipped array while its inputs are unchanged so memoized charts don't re-render
 	const data =
 		previous && previous.source === current.data && previous.axis === axis

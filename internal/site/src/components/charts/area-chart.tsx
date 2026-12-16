@@ -80,7 +80,13 @@ export default function AreaChartDefault({
 		maxToggled: displayMaxToggled,
 		axis: XAxis,
 	} = useChartSnapshot(
-		{ data: customData ?? chartData.systemStats ?? [], points: dataPoints, maxToggled, chartTime: chartData.chartTime },
+		{
+			data: customData ?? chartData.systemStats ?? [],
+			points: dataPoints,
+			maxToggled,
+			chartTime: chartData.chartTime,
+			chartEnd: chartData.chartEnd,
+		},
 		isIntersecting
 	)
 
