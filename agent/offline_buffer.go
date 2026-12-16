@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,14 +100,14 @@ func newOfflineBuffer(dataDir string) *offlineBuffer {
 	if !exists {
 		return nil
 	}
-	maxAge, err := time.ParseDuration(value)
+	maxAge, err := parseBufferDuration(value)
 	if err != nil || maxAge <= 0 {
 		slog.Warn("Invalid OFFLINE_BUFFER", "value", value, "err", err)
 		return nil
 	}
 	b := &offlineBuffer{maxAge: min(maxAge, maxOfflineBufferAge), saveEvery: defaultOfflineBufferSave, bootID: currentBootID()}
 	if value, exists := utils.GetEnv("OFFLINE_BUFFER_SAVE"); exists {
-		if saveEvery, err := time.ParseDuration(value); err == nil && saveEvery >= 0 {
+		if saveEvery, err := parseBufferDuration(value); err == nil && saveEvery >= 0 {
 			b.saveEvery = saveEvery
 		} else {
 			slog.Warn("Invalid OFFLINE_BUFFER_SAVE", "value", value, "err", err)
@@ -121,6 +123,18 @@ func newOfflineBuffer(dataDir string) *offlineBuffer {
 	}
 	slog.Info("OFFLINE_BUFFER", "duration", b.maxAge, "save", b.saveEvery, "file", b.path, "loaded", len(b.samples))
 	return b
+}
+
+// parseBufferDuration parses a Go duration such as 36h, or whole days or weeks such as 7d or 1w.
+func parseBufferDuration(value string) (time.Duration, error) {
+	for suffix, unit := range map[string]time.Duration{"d": 24 * time.Hour, "w": 7 * 24 * time.Hour} {
+		if number, ok := strings.CutSuffix(value, suffix); ok {
+			if n, err := strconv.Atoi(number); err == nil {
+				return time.Duration(n) * unit, nil
+			}
+		}
+	}
+	return time.ParseDuration(value)
 }
 
 // add stores an encoded sample taken at now.

@@ -21,8 +21,18 @@ func TestNewOfflineBuffer(t *testing.T) {
 	t.Setenv("OFFLINE_BUFFER", "")
 	assert.Nil(t, newOfflineBuffer(dir), "empty value")
 
-	t.Setenv("OFFLINE_BUFFER", "1d")
+	t.Setenv("OFFLINE_BUFFER", "a day")
 	assert.Nil(t, newOfflineBuffer(dir), "invalid duration")
+
+	t.Setenv("OFFLINE_BUFFER", "2d")
+	if b := newOfflineBuffer(dir); assert.NotNil(t, b) {
+		assert.Equal(t, 48*time.Hour, b.maxAge, "days")
+	}
+
+	t.Setenv("OFFLINE_BUFFER", "1w")
+	if b := newOfflineBuffer(dir); assert.NotNil(t, b) {
+		assert.Equal(t, 7*24*time.Hour, b.maxAge, "weeks")
+	}
 
 	t.Setenv("OFFLINE_BUFFER", "24h")
 	if b := newOfflineBuffer(dir); assert.NotNil(t, b) {
