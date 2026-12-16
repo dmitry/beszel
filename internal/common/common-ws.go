@@ -77,9 +77,9 @@ type DataRequestOptions struct {
 }
 
 // BufferedDataRequest asks the agent for its next batch of buffered samples.
-// Ack is the time (unix ms) of the last sample the hub stored, so the agent can drop it and older ones.
+// Ack is the number of the last sample the hub stored, so the agent can drop it and older ones.
 type BufferedDataRequest struct {
-	Ack int64 `cbor:"0,keyasint,omitempty"`
+	Ack uint64 `cbor:"0,keyasint,omitempty"`
 }
 
 type ZfsDataRequest struct {

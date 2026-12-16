@@ -18,19 +18,21 @@ func TestSaveBufferedSamples(t *testing.T) {
 	sys, app := newTestSystemWithHub(t)
 
 	taken := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
-	samples := []system.BufferedSample{
+	samples := []datedSample{
 		{
-			Time:  taken.UnixMilli(),
-			Stats: system.Stats{Cpu: 12},
-			Containers: []*container.Stats{
-				{Name: "web", Cpu: 5},
-				{Name: "old", Status: "Exited (0) 2 hours ago"},
-				nil,
+			taken: taken,
+			sample: &system.BufferedSample{
+				Stats: system.Stats{Cpu: 12},
+				Containers: []*container.Stats{
+					{Name: "web", Cpu: 5},
+					{Name: "old", Status: "Exited (0) 2 hours ago"},
+					nil,
+				},
 			},
 		},
 		{
-			Time:  taken.Add(time.Minute).UnixMilli(),
-			Stats: system.Stats{Cpu: 34},
+			taken:  taken.Add(time.Minute),
+			sample: &system.BufferedSample{Stats: system.Stats{Cpu: 34}},
 		},
 	}
 	require.NoError(t, sys.saveBufferedSamples(samples))
@@ -60,4 +62,24 @@ func TestSaveBufferedSamples(t *testing.T) {
 	count, err := app.CountRecords("system_stats", dbx.HashExp{"system": sys.Id, "type": "1m"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, count)
+}
+
+func TestDateBufferedEntries(t *testing.T) {
+	received := time.Now()
+	// the agent's wall clock is 3 hours ahead
+	agentTime := func(age time.Duration) int64 { return received.Add(3*time.Hour - age).UnixMilli() }
+	entries := []system.BufferedEntry{
+		{Seq: 1, Age: (2 * time.Minute).Milliseconds(), Sample: system.BufferedSample{Time: agentTime(2 * time.Minute)}},
+		{Seq: 2, Age: time.Minute.Milliseconds(), Sample: system.BufferedSample{Time: agentTime(time.Minute)}},
+		// would sit next to the live record of this poll
+		{Seq: 3, Age: (5 * time.Second).Milliseconds()},
+		// older than any agent keeps samples, so the age is wrong
+		{Seq: 4, Age: (30 * 24 * time.Hour).Milliseconds()},
+		{Seq: 5, Age: -time.Minute.Milliseconds()},
+	}
+	samples, clockOff := dateBufferedEntries(entries, received)
+	require.Len(t, samples, 2)
+	assert.True(t, samples[0].taken.Equal(received.Add(-2*time.Minute)), "dated by the hub clock")
+	assert.True(t, samples[1].taken.Equal(received.Add(-time.Minute)))
+	assert.InDelta(t, 3*time.Hour, clockOff, float64(time.Second))
 }

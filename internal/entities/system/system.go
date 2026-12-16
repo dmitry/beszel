@@ -249,9 +249,18 @@ type Details struct {
 
 // BufferedSample is a 1m sample the agent collected while the hub was not polling it.
 type BufferedSample struct {
-	Time       int64              `cbor:"0,keyasint"` // unix milliseconds
+	Time       int64              `cbor:"0,keyasint"` // agent's wall clock, unix milliseconds, which may be wrong
 	Stats      Stats              `cbor:"1,keyasint"`
 	Containers []*container.Stats `cbor:"2,keyasint,omitempty"`
+}
+
+// BufferedEntry is a buffered sample as the agent sends it. The hub dates the
+// sample by Age, which the agent measures with a clock that isn't set, so the
+// agent's wall clock being wrong doesn't matter.
+type BufferedEntry struct {
+	Seq    uint64         `cbor:"0,keyasint"` // increasing number the hub acknowledges
+	Age    int64          `cbor:"1,keyasint"` // milliseconds between taking the sample and sending it
+	Sample BufferedSample `cbor:"2,keyasint"`
 }
 
 // Final data structure to return to the hub

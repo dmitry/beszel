@@ -52,13 +52,43 @@ type offlineBuffer struct {
 	saveEvery time.Duration // 0 keeps samples only in memory
 	path      string        // file for samples, empty if they are kept only in memory
 	samples   []bufferedSample
-	unsaved   int // newest samples not yet in the file
-	inFile    int // samples in the file, including ones no longer buffered
+	unsaved   int    // newest samples not yet in the file
+	inFile    int    // samples in the file, including ones no longer buffered
+	seq       uint64 // number of the newest sample, which the hub acknowledges
+	bootID    string // current boot, to tell whether a sample's boot clock reading still counts
 }
 
 type bufferedSample struct {
-	Time int64           `cbor:"0,keyasint"` // unix milliseconds
-	Data cbor.RawMessage `cbor:"1,keyasint"` // encoded system.BufferedSample
+	Time   int64           `cbor:"0,keyasint"`           // wall clock, unix milliseconds
+	Data   cbor.RawMessage `cbor:"1,keyasint"`           // encoded system.BufferedSample
+	Seq    uint64          `cbor:"2,keyasint"`           // increasing number, so acks don't depend on the clock
+	Boot   int64           `cbor:"3,keyasint,omitempty"` // boot clock in nanoseconds, 0 if unknown
+	BootID string          `cbor:"4,keyasint,omitempty"`
+}
+
+// clockReading is a moment by the wall clock and, on Linux, by the boot clock.
+type clockReading struct {
+	wall time.Time
+	boot time.Duration // 0 if unknown
+}
+
+func readClock() clockReading {
+	c := clockReading{wall: time.Now()}
+	if boot, ok := bootClock(); ok {
+		c.boot = boot
+	}
+	return c
+}
+
+// age returns how long before now the sample was taken. The boot clock is used
+// when the sample was taken in this boot, so a wrong or corrected wall clock
+// doesn't change it. Otherwise the wall clock is used, and its error cancels
+// out as long as it stayed the same. The caller must hold mu.
+func (b *offlineBuffer) age(s *bufferedSample, now clockReading) time.Duration {
+	if s.Boot != 0 && now.boot != 0 && s.BootID == b.bootID {
+		return now.boot - time.Duration(s.Boot)
+	}
+	return now.wall.Sub(time.UnixMilli(s.Time))
 }
 
 // newOfflineBuffer returns a buffer if OFFLINE_BUFFER is set to a duration, such as 24h.
@@ -73,7 +103,7 @@ func newOfflineBuffer(dataDir string) *offlineBuffer {
 		slog.Warn("Invalid OFFLINE_BUFFER", "value", value, "err", err)
 		return nil
 	}
-	b := &offlineBuffer{maxAge: min(maxAge, maxOfflineBufferAge), saveEvery: defaultOfflineBufferSave}
+	b := &offlineBuffer{maxAge: min(maxAge, maxOfflineBufferAge), saveEvery: defaultOfflineBufferSave, bootID: currentBootID()}
 	if value, exists := utils.GetEnv("OFFLINE_BUFFER_SAVE"); exists {
 		if saveEvery, err := time.ParseDuration(value); err == nil && saveEvery >= 0 {
 			b.saveEvery = saveEvery
@@ -84,7 +114,7 @@ func newOfflineBuffer(dataDir string) *offlineBuffer {
 	if b.saveEvery > 0 {
 		if dataDir != "" {
 			b.path = filepath.Join(dataDir, offlineBufferFile)
-			b.load(time.Now())
+			b.load(readClock())
 		} else {
 			slog.Warn("No data directory, buffered samples are kept only in memory")
 		}
@@ -93,24 +123,30 @@ func newOfflineBuffer(dataDir string) *offlineBuffer {
 	return b
 }
 
-// add stores an encoded sample taken at t.
-func (b *offlineBuffer) add(t time.Time, data []byte) {
+// add stores an encoded sample taken at now.
+func (b *offlineBuffer) add(now clockReading, data []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.prune(t)
-	b.samples = append(b.samples, bufferedSample{Time: t.UnixMilli(), Data: data})
+	b.prune(now)
+	b.seq++
+	sample := bufferedSample{Time: now.wall.UnixMilli(), Data: data, Seq: b.seq}
+	if now.boot != 0 {
+		sample.Boot = int64(now.boot)
+		sample.BootID = b.bootID
+	}
+	b.samples = append(b.samples, sample)
 	b.unsaved++
 }
 
 // lastSampleTime returns when the newest buffered sample was taken, or now if there is none.
 // After a restart this keeps samples a minute apart from the ones taken before it.
-func (b *offlineBuffer) lastSampleTime(now time.Time) time.Time {
+func (b *offlineBuffer) lastSampleTime(now clockReading) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.samples) == 0 {
-		return now
+		return now.wall
 	}
-	return time.UnixMilli(b.samples[len(b.samples)-1].Time)
+	return now.wall.Add(-b.age(&b.samples[len(b.samples)-1], now))
 }
 
 // len returns the number of buffered samples. A nil buffer is empty.
@@ -125,32 +161,38 @@ func (b *offlineBuffer) len() int {
 
 // hubPolled drops samples taken shortly before a hub poll at now: the record the
 // hub saves from that poll covers them. This happens when a poll is only late.
-func (b *offlineBuffer) hubPolled(now time.Time) {
+func (b *offlineBuffer) hubPolled(now clockReading) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	cutoff := now.Add(-offlineBufferCovered).UnixMilli()
 	keep := len(b.samples)
-	for keep > 0 && b.samples[keep-1].Time > cutoff {
+	for keep > 0 && b.age(&b.samples[keep-1], now) < offlineBufferCovered {
 		keep--
 	}
 	b.unsaved = max(0, b.unsaved-(len(b.samples)-keep))
 	b.samples = b.samples[:keep]
 }
 
-// next drops the samples the hub has stored (taken at or before ack) and
-// returns up to limit of the oldest remaining samples.
-func (b *offlineBuffer) next(ack int64, limit int) []cbor.RawMessage {
+// bufferedEntry is a sample as sent to the hub, decoded there as system.BufferedEntry.
+type bufferedEntry struct {
+	Seq    uint64          `cbor:"0,keyasint"`
+	Age    int64           `cbor:"1,keyasint"` // milliseconds
+	Sample cbor.RawMessage `cbor:"2,keyasint"`
+}
+
+// next drops the samples the hub has stored (numbered ack or lower) and
+// returns up to limit of the oldest remaining samples with their age at now.
+func (b *offlineBuffer) next(ack uint64, limit int, now clockReading) []bufferedEntry {
 	if b == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.prune(time.Now())
+	b.prune(now)
 	stored := 0
-	for stored < len(b.samples) && b.samples[stored].Time <= ack {
+	for stored < len(b.samples) && b.samples[stored].Seq <= ack {
 		stored++
 	}
 	b.dropOldest(stored)
@@ -158,18 +200,18 @@ func (b *offlineBuffer) next(ack int64, limit int) []cbor.RawMessage {
 	if len(b.samples) == 0 && b.inFile > 0 {
 		b.removeFile()
 	}
-	batch := make([]cbor.RawMessage, min(limit, len(b.samples)))
+	batch := make([]bufferedEntry, min(limit, len(b.samples)))
 	for i := range batch {
-		batch[i] = b.samples[i].Data
+		sample := &b.samples[i]
+		batch[i] = bufferedEntry{Seq: sample.Seq, Age: b.age(sample, now).Milliseconds(), Sample: sample.Data}
 	}
 	return batch
 }
 
 // prune drops samples older than maxAge. The caller must hold mu.
-func (b *offlineBuffer) prune(now time.Time) {
-	cutoff := now.Add(-b.maxAge).UnixMilli()
+func (b *offlineBuffer) prune(now clockReading) {
 	old := 0
-	for old < len(b.samples) && b.samples[old].Time < cutoff {
+	for old < len(b.samples) && b.age(&b.samples[old], now) > b.maxAge {
 		old++
 	}
 	b.dropOldest(old)
@@ -275,7 +317,7 @@ func writeSamples(w io.Writer, samples []bufferedSample) error {
 // load reads samples saved before a restart. Samples the hub may already have
 // are kept: the hub skips samples it has a record for. It runs before the buffer
 // is shared, so it doesn't lock.
-func (b *offlineBuffer) load(now time.Time) {
+func (b *offlineBuffer) load(now clockReading) {
 	f, err := os.Open(b.path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -300,19 +342,22 @@ func (b *offlineBuffer) load(now time.Time) {
 		}
 		b.samples = append(b.samples, sample)
 		b.inFile++
+		b.seq = max(b.seq, sample.Seq)
 	}
-	slices.SortStableFunc(b.samples, func(x, y bufferedSample) int { return cmp.Compare(x.Time, y.Time) })
+	slices.SortStableFunc(b.samples, func(x, y bufferedSample) int { return cmp.Compare(x.Seq, y.Seq) })
 	b.prune(now)
 }
 
 // sampleDue reports whether the agent should take a sample itself at now: the hub
 // has missed a poll and the last buffered sample is a polling interval old.
+// Negative durations mean the wall clock was set back, and count as long ago.
 func sampleDue(now, lastSample time.Time, hubIdle time.Duration) bool {
-	if hubIdle < offlineBufferInterval+offlineBufferGrace {
+	if hubIdle >= 0 && hubIdle < offlineBufferInterval+offlineBufferGrace {
 		return false
 	}
 	// half a check of slack keeps samples a minute apart instead of drifting later
-	return now.Sub(lastSample) >= offlineBufferInterval-offlineBufferCheck/2
+	elapsed := now.Sub(lastSample)
+	return elapsed < 0 || elapsed >= offlineBufferInterval-offlineBufferCheck/2
 }
 
 // runOfflineBuffer takes a sample every minute while the hub is not polling the
@@ -328,7 +373,7 @@ func (a *Agent) runOfflineBuffer(ctx context.Context) {
 		defer save.Stop()
 		saveC = save.C
 	}
-	lastSample := b.lastSampleTime(time.Now())
+	lastSample := b.lastSampleTime(readClock())
 	for {
 		select {
 		case <-ctx.Done():
@@ -338,7 +383,7 @@ func (a *Agent) runOfflineBuffer(ctx context.Context) {
 			b.save()
 		case now := <-check.C:
 			if sampleDue(now, lastSample, a.hubIdle()) {
-				a.bufferSample(now)
+				a.bufferSample()
 				lastSample = now
 			}
 		}
@@ -347,10 +392,11 @@ func (a *Agent) runOfflineBuffer(ctx context.Context) {
 
 // bufferSample collects system and container stats the way a hub request
 // would and stores them encoded, so later collections can't change them.
-func (a *Agent) bufferSample(now time.Time) {
+func (a *Agent) bufferSample() {
 	a.Lock()
+	now := readClock()
 	sample := system.BufferedSample{
-		Time:  now.UnixMilli(),
+		Time:  now.wall.UnixMilli(),
 		Stats: a.getSystemStats(defaultDataCacheTimeMs),
 	}
 	if a.dockerManager != nil {
