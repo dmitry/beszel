@@ -91,7 +91,7 @@ func TestIntelSysfsFirstSampleInitializesWithoutBogusPower(t *testing.T) {
 	setIntelSysfsTime(t, time.Unix(100, 0))
 
 	gm := &GPUManager{GpuDataMap: make(map[string]*system.GPUData)}
-	ok := gm.updateIntelSysfsGpuData(cardPath, hwmonPath)
+	ok := gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil)
 	require.True(t, ok)
 
 	gpu := gm.GpuDataMap["card0"]
@@ -111,11 +111,11 @@ func TestIntelSysfsSecondSampleComputesWatts(t *testing.T) {
 	oldNow := intelSysfsNow
 	intelSysfsNow = func() time.Time { return time.Unix(100, 0) }
 	t.Cleanup(func() { intelSysfsNow = oldNow })
-	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath))
+	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil))
 
 	writeIntelSysfsFile(t, hwmonPath, "energy1_input", "6000000\n")
 	intelSysfsNow = func() time.Time { return time.Unix(102, 0) }
-	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath))
+	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil))
 
 	gpu := gm.GpuDataMap["card0"]
 	require.NotNil(t, gpu)
@@ -134,12 +134,12 @@ func TestIntelSysfsSecondEnergyCounterMapsToPowerPkg(t *testing.T) {
 	t.Cleanup(func() { intelSysfsNow = oldNow })
 	gm := &GPUManager{GpuDataMap: make(map[string]*system.GPUData)}
 	intelSysfsNow = func() time.Time { return time.Unix(100, 0) }
-	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath))
+	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil))
 
 	writeIntelSysfsFile(t, hwmonPath, "energy1_input", "2000000\n")
 	writeIntelSysfsFile(t, hwmonPath, "energy2_input", "8000000\n")
 	intelSysfsNow = func() time.Time { return time.Unix(102, 0) }
-	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath))
+	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil))
 
 	gpu := gm.GpuDataMap["card0"]
 	require.NotNil(t, gpu)
@@ -171,7 +171,7 @@ func TestIntelSysfsTempInputMapsToCelsius(t *testing.T) {
 	setIntelSysfsTime(t, time.Unix(100, 0))
 
 	gm := &GPUManager{GpuDataMap: make(map[string]*system.GPUData)}
-	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath))
+	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil))
 
 	gpu := gm.GpuDataMap["card0"]
 	require.NotNil(t, gpu)
@@ -186,7 +186,7 @@ func TestIntelSysfsMissingOptionalFilesDoNotFail(t *testing.T) {
 	setIntelSysfsTime(t, time.Unix(100, 0))
 
 	gm := &GPUManager{GpuDataMap: make(map[string]*system.GPUData)}
-	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath))
+	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil))
 
 	gpu := gm.GpuDataMap["card0"]
 	require.NotNil(t, gpu)
@@ -207,7 +207,7 @@ func TestIntelSysfsMapsOpportunisticMemoryAndUsage(t *testing.T) {
 	setIntelSysfsTime(t, time.Unix(100, 0))
 
 	gm := &GPUManager{GpuDataMap: make(map[string]*system.GPUData)}
-	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath))
+	require.True(t, gm.updateIntelSysfsGpuData(cardPath, hwmonPath, nil))
 
 	gpu := gm.GpuDataMap["card0"]
 	require.NotNil(t, gpu)

@@ -4,8 +4,10 @@ package records
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/henrygd/beszel/internal/entities/container"
@@ -530,6 +532,14 @@ func AverageSystemStatsSlice(records []system.Stats) system.Stats {
 						gpu.Engines[engineKey] += engineValue
 					}
 				}
+				if value.MemoryByProcess != nil {
+					if gpu.MemoryByProcess == nil {
+						gpu.MemoryByProcess = make(map[string]float64, len(value.MemoryByProcess))
+					}
+					for name, memory := range value.MemoryByProcess {
+						gpu.MemoryByProcess[name] += memory
+					}
+				}
 
 				sum.GPUData[id] = gpu
 			}
@@ -658,6 +668,12 @@ func AverageSystemStatsSlice(records []system.Stats) system.Stats {
 				for engineKey := range gpu.Engines {
 					gpu.Engines[engineKey] = twoDecimals(gpu.Engines[engineKey] / count)
 				}
+			}
+			if gpu.MemoryByProcess != nil {
+				for name := range gpu.MemoryByProcess {
+					gpu.MemoryByProcess[name] = twoDecimals(gpu.MemoryByProcess[name] / count)
+				}
+				keepLargestGPUProcesses(gpu.MemoryByProcess)
 			}
 
 			sum.GPUData[id] = gpu
@@ -875,4 +891,22 @@ func bytesToGigabytes(b uint64) float64 {
 
 func twoDecimals(value float64) float64 {
 	return math.Round(value*100) / 100
+}
+
+// keepLargestGPUProcesses drops all but the system.MaxGPUProcesses processes
+// using the most VRAM, so averages of changing processes stay small.
+func keepLargestGPUProcesses(memoryByProcess map[string]float64) {
+	if len(memoryByProcess) <= system.MaxGPUProcesses {
+		return
+	}
+	names := slices.Collect(maps.Keys(memoryByProcess))
+	slices.SortFunc(names, func(a, b string) int {
+		if c := cmp.Compare(memoryByProcess[b], memoryByProcess[a]); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+	for _, name := range names[system.MaxGPUProcesses:] {
+		delete(memoryByProcess, name)
+	}
 }

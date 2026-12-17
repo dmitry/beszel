@@ -7,6 +7,9 @@ import { decimalString, formatBytes, toFixedFloat } from "@/lib/utils"
 import type { ChartData, GPUData, SystemStatsRecord } from "@/types"
 import { ChartCard } from "../chart-card"
 
+/** Most processes shown in a VRAM chart; the rest count as other */
+const maxVramProcesses = 10
+
 /** GPU power draw chart for the main grid */
 export function GpuPowerChart({
 	chartData,
@@ -159,33 +162,15 @@ export function GpuCharts({
 									/>
 								</ChartCard>
 
-								{(gpu.mt ?? 0) > 0 && (
+								{((gpu.mt ?? 0) > 0 || gpu.pm) && (
 									<ChartCard
+										legend={!!gpu.pm}
 										empty={dataEmpty}
 										grid={grid}
 										title={`${gpu.n} VRAM`}
 										description={t`Precise utilization at the recorded time`}
 									>
-										<AreaChartDefault
-											chartData={chartData}
-											dataPoints={[
-												{
-													label: t`Usage`,
-													dataKey: ({ stats }) => stats?.g?.[id]?.mu ?? 0,
-													color: 2,
-													opacity: 0.25,
-												},
-											]}
-											max={gpu.mt}
-											tickFormatter={(val) => {
-												const { value, unit } = formatBytes(val, false, Unit.Bytes, true)
-												return `${toFixedFloat(value, value >= 10 ? 0 : 1)} ${unit}`
-											}}
-											contentFormatter={({ value }) => {
-												const { value: convertedValue, unit } = formatBytes(value, false, Unit.Bytes, true)
-												return `${decimalString(convertedValue)} ${unit}`
-											}}
-										/>
+										<GpuVramChart chartData={chartData} gpuId={id} max={gpu.mt || undefined} />
 									</ChartCard>
 								)}
 							</Fragment>
@@ -194,6 +179,87 @@ export function GpuCharts({
 				</div>
 			)}
 		</div>
+	)
+}
+
+function vramTickFormatter(val: number) {
+	const { value, unit } = formatBytes(val, false, Unit.Bytes, true)
+	return `${toFixedFloat(value, value >= 10 ? 0 : 1)} ${unit}`
+}
+
+function vramContentFormatter({ value }: { value: number }) {
+	const { value: convertedValue, unit } = formatBytes(value, false, Unit.Bytes, true)
+	return `${decimalString(convertedValue)} ${unit}`
+}
+
+/** GPU VRAM chart, stacked by process when the agent reports VRAM per process */
+function GpuVramChart({ chartData, gpuId, max }: { chartData: ChartData; gpuId: string; max?: number }) {
+	// Processes with the most VRAM over the chart period, as a stable config key
+	const processKey = useMemo(() => {
+		const totals = new Map<string, number>()
+		for (const record of chartData.systemStats) {
+			const processes = record.stats?.g?.[gpuId]?.pm
+			if (!processes) continue
+			for (const name in processes) {
+				totals.set(name, (totals.get(name) ?? 0) + processes[name])
+			}
+		}
+		return Array.from(totals.entries())
+			.sort((a, b) => b[1] - a[1])
+			.slice(0, maxVramProcesses)
+			.map(([name]) => name)
+			.join("\0")
+	}, [chartData.systemStats, gpuId])
+
+	const dataPoints = useMemo((): DataPoint[] => {
+		if (!processKey) {
+			return [
+				{
+					label: t`Usage`,
+					dataKey: ({ stats }: SystemStatsRecord) => stats?.g?.[gpuId]?.mu ?? 0,
+					color: 2,
+					opacity: 0.25,
+				},
+			]
+		}
+		const names = processKey.split("\0")
+		const points: DataPoint[] = names.map((name, i) => ({
+			label: name,
+			dataKey: ({ stats }: SystemStatsRecord) => stats?.g?.[gpuId]?.pm?.[name] ?? 0,
+			color: `hsl(${(200 + (i * 360) / names.length) % 360}, 65%, 52%)`,
+			opacity: 0.35,
+			stackId: "a",
+		}))
+		// VRAM of smaller processes and of the driver
+		points.push({
+			label: t`Other`,
+			dataKey: ({ stats }: SystemStatsRecord) => {
+				const gpu = stats?.g?.[gpuId]
+				if (!gpu) return null
+				let listed = 0
+				for (const name of names) {
+					listed += gpu.pm?.[name] ?? 0
+				}
+				return Math.max(0, (gpu.mu ?? 0) - listed)
+			},
+			color: "hsl(220, 10%, 55%)",
+			opacity: 0.25,
+			stackId: "a",
+		})
+		return points
+	}, [processKey, gpuId])
+
+	return (
+		<AreaChartDefault
+			chartData={chartData}
+			dataPoints={dataPoints}
+			max={max}
+			legend={!!processKey}
+			showTotal={!!processKey}
+			itemSorter={(a: { value: number }, b: { value: number }) => b.value - a.value}
+			tickFormatter={vramTickFormatter}
+			contentFormatter={vramContentFormatter}
+		/>
 	)
 }
 

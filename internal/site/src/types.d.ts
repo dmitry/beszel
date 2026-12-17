@@ -206,6 +206,8 @@ export interface GPUData {
 	pp?: number
 	/** engines */
 	e?: Record<string, number>
+	/** vram by process name (mb) */
+	pm?: Record<string, number>
 }
 
 export interface ZfsPool {

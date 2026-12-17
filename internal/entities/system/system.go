@@ -142,7 +142,12 @@ type GPUData struct {
 	Count       float64            `json:"-"`
 	Engines     map[string]float64 `json:"e,omitempty" cbor:"5,keyasint,omitempty"`
 	PowerPkg    float64            `json:"pp,omitzero" cbor:"6,keyasint,omitempty"`
+	// MemoryByProcess is VRAM in MB per process name, for the processes using the most.
+	MemoryByProcess map[string]float64 `json:"pm,omitempty" cbor:"7,keyasint,omitempty"`
 }
+
+// MaxGPUProcesses is how many processes GPUData.MemoryByProcess lists at most.
+const MaxGPUProcesses = 10
 
 type FsStats struct {
 	Root              bool       `json:"-"`

@@ -28,6 +28,7 @@ type intelSysfsEnergySnapshot struct {
 type intelSysfsCard struct {
 	cardPath string
 	hwmonDir string
+	xe       *xeGpu // nil unless the card is on the xe driver
 }
 
 // hasIntelSysfs returns true if any Intel DRM card exposes an hwmon energy counter.
@@ -66,7 +67,7 @@ func (gm *GPUManager) collectIntelSysfsStats() error {
 	for {
 		hasData := false
 		for _, card := range cards {
-			if gm.updateIntelSysfsGpuData(card.cardPath, card.hwmonDir) {
+			if gm.updateIntelSysfsGpuData(card.cardPath, card.hwmonDir, card.xe) {
 				hasData = true
 			}
 		}
@@ -99,7 +100,7 @@ func discoverIntelSysfsCards() ([]intelSysfsCard, error) {
 		if hwmonDir == "" {
 			continue
 		}
-		cards = append(cards, intelSysfsCard{cardPath: cardPath, hwmonDir: hwmonDir})
+		cards = append(cards, intelSysfsCard{cardPath: cardPath, hwmonDir: hwmonDir, xe: newXeGpu(cardPath)})
 	}
 	return cards, nil
 }
@@ -134,9 +135,10 @@ func sysfsFileExists(path string) bool {
 	return err == nil
 }
 
-// updateIntelSysfsGpuData reads GPU metrics from sysfs and updates the GPU data map.
+// updateIntelSysfsGpuData reads GPU metrics from sysfs, and for xe cards engine
+// usage and VRAM from DRM clients, and updates the GPU data map.
 // Returns true if the required energy counter was read successfully.
-func (gm *GPUManager) updateIntelSysfsGpuData(cardPath, hwmonDir string) bool {
+func (gm *GPUManager) updateIntelSysfsGpuData(cardPath, hwmonDir string, xe *xeGpu) bool {
 	devicePath := filepath.Join(cardPath, "device")
 	id := filepath.Base(cardPath)
 
@@ -160,6 +162,11 @@ func (gm *GPUManager) updateIntelSysfsGpuData(cardPath, hwmonDir string) bool {
 		filepath.Join(devicePath, "mem_info_lmem_total"),
 		filepath.Join(devicePath, "mem_info_local_mem_total"),
 	)
+	var xeData *xeSample
+	if xe != nil {
+		sample := xe.sample(now)
+		xeData = &sample
+	}
 
 	gm.Lock()
 	defer gm.Unlock()
@@ -179,6 +186,9 @@ func (gm *GPUManager) updateIntelSysfsGpuData(cardPath, hwmonDir string) bool {
 	if memTotalErr == nil {
 		gpu.MemoryTotal = utils.BytesToMegabytes(memTotal)
 	}
+	if xeData != nil {
+		gm.applyXeSample(gpu, xeData)
+	}
 	if temp > 0 {
 		gpu.Temperature = temp
 	}
@@ -191,6 +201,27 @@ func (gm *GPUManager) updateIntelSysfsGpuData(cardPath, hwmonDir string) bool {
 	}
 	gpu.Count++
 	return true
+}
+
+// applyXeSample adds one xe sample to the GPU's accumulated data.
+func (gm *GPUManager) applyXeSample(gpu *system.GPUData, xe *xeSample) {
+	if xe.memTotal > 0 {
+		gpu.MemoryTotal = xe.memTotal
+	}
+	if xe.memUsed > 0 || xe.memTotal > 0 {
+		gpu.MemoryUsed = xe.memUsed
+	}
+	// The sample's map is never changed, so sharing it is safe.
+	gpu.MemoryByProcess = xe.processes
+	if xe.engines == nil {
+		return
+	}
+	if gpu.Engines == nil {
+		gpu.Engines = make(map[string]float64, len(xe.engines))
+	}
+	for name, usage := range xe.engines {
+		gpu.Engines[name] += usage
+	}
 }
 
 func (gm *GPUManager) calculateIntelSysfsPower(cardID string, microjoules uint64, timestamp time.Time) (float64, bool) {

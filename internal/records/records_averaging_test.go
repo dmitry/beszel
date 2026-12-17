@@ -3,6 +3,7 @@
 package records_test
 
 import (
+	"fmt"
 	"sort"
 	"testing"
 
@@ -545,6 +546,29 @@ func TestAverageSystemStatsSlice_GPUData(t *testing.T) {
 	require.NotNil(t, gpu.Engines)
 	assert.Equal(t, 70.0, gpu.Engines["3D"])
 	assert.Equal(t, 20.0, gpu.Engines["Video"])
+}
+
+func TestAverageSystemStatsSlice_GPUMemoryByProcess(t *testing.T) {
+	first := map[string]float64{"ollama": 3000, "kwin_wayland": 200}
+	second := map[string]float64{"ollama": 5000, "python3": 1000}
+	for i := range system.MaxGPUProcesses {
+		second[fmt.Sprintf("small%d", i)] = 1
+	}
+	input := []system.Stats{
+		{GPUData: map[string]system.GPUData{"card0": {Name: "Arc", MemoryUsed: 3500, MemoryByProcess: first, Count: 1}}},
+		{GPUData: map[string]system.GPUData{"card0": {Name: "Arc", MemoryUsed: 6500, MemoryByProcess: second, Count: 1}}},
+	}
+
+	result := records.AverageSystemStatsSlice(input)
+
+	processes := result.GPUData["card0"].MemoryByProcess
+	assert.Len(t, processes, system.MaxGPUProcesses, "smallest processes dropped")
+	assert.Equal(t, 4000.0, processes["ollama"])
+	assert.Equal(t, 500.0, processes["python3"])
+	assert.Equal(t, 100.0, processes["kwin_wayland"], "missing from a record counts as zero")
+	assert.Equal(t, 0.5, processes["small0"])
+	assert.NotContains(t, processes, "small9")
+	assert.Equal(t, 3000.0, first["ollama"], "input not changed")
 }
 
 func TestAverageSystemStatsSlice_GPUPowerPkg(t *testing.T) {
