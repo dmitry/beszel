@@ -9,6 +9,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/henrygd/beszel/internal/entities/container"
+	"github.com/henrygd/beszel/internal/entities/proxmox"
 	"github.com/henrygd/beszel/internal/entities/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,10 @@ func TestSaveBufferedSamples(t *testing.T) {
 				Containers: []*container.Stats{
 					{Name: "web", Cpu: 5},
 					{Name: "old", Status: "Exited (0) 2 hours ago"},
+					nil,
+				},
+				Proxmox: []*proxmox.Guest{
+					{VMID: 100, Name: "web-vm", Type: "qemu", Status: proxmox.StatusRunning, Cpu: 7},
 					nil,
 				},
 			},
@@ -56,6 +61,16 @@ func TestSaveBufferedSamples(t *testing.T) {
 	require.Len(t, containerStats, 1, "samples without running containers add no container record")
 	assert.Contains(t, containerStats[0].Stats, `"n":"web"`)
 	assert.NotContains(t, containerStats[0].Stats, `"n":"old"`)
+
+	var guestStats []struct {
+		Created types.DateTime `db:"created"`
+		Stats   string         `db:"stats"`
+	}
+	require.NoError(t, app.DB().Select("created", "stats").From("pve_stats").
+		Where(dbx.HashExp{"system": sys.Id, "type": "1m"}).All(&guestStats))
+	require.Len(t, guestStats, 1, "samples without running guests add no guest record")
+	assert.Equal(t, taken, guestStats[0].Created.Time())
+	assert.Contains(t, guestStats[0].Stats, `"n":"web-vm"`)
 
 	// a batch the hub saved but did not acknowledge comes again and is skipped
 	require.NoError(t, sys.saveBufferedSamples(samples))

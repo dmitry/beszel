@@ -17,6 +17,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/henrygd/beszel/agent/utils"
+	"github.com/henrygd/beszel/internal/entities/proxmox"
 	"github.com/henrygd/beszel/internal/entities/system"
 )
 
@@ -404,8 +405,8 @@ func (a *Agent) runOfflineBuffer(ctx context.Context) {
 	}
 }
 
-// bufferSample collects system and container stats the way a hub request
-// would and stores them encoded, so later collections can't change them.
+// bufferSample collects system, container and Proxmox guest stats the way a hub
+// request would and stores them encoded, so later collections can't change them.
 func (a *Agent) bufferSample() {
 	a.Lock()
 	now := readClock()
@@ -416,6 +417,12 @@ func (a *Agent) bufferSample() {
 	if a.dockerManager != nil {
 		if containers, err := a.dockerManager.getDockerStats(defaultDataCacheTimeMs); err == nil {
 			sample.Containers = containers
+		}
+	}
+	if a.proxmoxManager != nil {
+		// Only running guests have chart data.
+		if guests, err := a.proxmoxManager.getGuests(defaultDataCacheTimeMs); err == nil {
+			sample.Proxmox = slices.DeleteFunc(guests, func(g *proxmox.Guest) bool { return g == nil || !g.Running() })
 		}
 	}
 	sample.Stats.ExtraFs = make(map[string]*system.FsStats)

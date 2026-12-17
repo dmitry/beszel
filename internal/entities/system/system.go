@@ -252,6 +252,7 @@ type BufferedSample struct {
 	Time       int64              `cbor:"0,keyasint"` // agent's wall clock, unix milliseconds, which may be wrong
 	Stats      Stats              `cbor:"1,keyasint"`
 	Containers []*container.Stats `cbor:"2,keyasint,omitempty"`
+	Proxmox    []*proxmox.Guest   `cbor:"3,keyasint,omitempty"` // running Proxmox VE guests
 }
 
 // BufferedEntry is a buffered sample as the agent sends it. The hub dates the

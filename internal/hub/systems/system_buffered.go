@@ -10,6 +10,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/henrygd/beszel/internal/common"
 	"github.com/henrygd/beszel/internal/entities/container"
+	"github.com/henrygd/beszel/internal/entities/proxmox"
 	"github.com/henrygd/beszel/internal/entities/system"
 	"github.com/henrygd/beszel/internal/records"
 )
@@ -110,8 +111,8 @@ func dateBufferedEntries(entries []system.BufferedEntry, received time.Time) (sa
 	return samples, clockOff
 }
 
-// saveBufferedSamples stores buffered samples as 1m system and container
-// records at the time they were taken, skipping samples already stored.
+// saveBufferedSamples stores buffered samples as 1m system, container and
+// Proxmox guest records at the time they were taken, skipping samples already stored.
 func (sys *System) saveBufferedSamples(samples []datedSample) error {
 	sys.recordsMu.Lock()
 	defer sys.recordsMu.Unlock()
@@ -121,6 +122,10 @@ func (sys *System) saveBufferedSamples(samples []datedSample) error {
 			return err
 		}
 		containerStatsCollection, err := txApp.FindCachedCollectionByNameOrId("container_stats")
+		if err != nil {
+			return err
+		}
+		proxmoxStatsCollection, err := txApp.FindCachedCollectionByNameOrId("pve_stats")
 		if err != nil {
 			return err
 		}
@@ -152,6 +157,17 @@ func (sys *System) saveBufferedSamples(samples []datedSample) error {
 			systemStatsRecord.SetRaw("created", created)
 			if err := txApp.SaveNoValidate(systemStatsRecord); err != nil {
 				return err
+			}
+			// The guest list itself isn't updated: it shows the guests as they are now.
+			if guestStats := proxmox.RunningStats(sample.Proxmox); len(guestStats) > 0 {
+				proxmoxStatsRecord := core.NewRecord(proxmoxStatsCollection)
+				proxmoxStatsRecord.Set("system", sys.Id)
+				proxmoxStatsRecord.Set("stats", guestStats)
+				proxmoxStatsRecord.Set("type", "1m")
+				proxmoxStatsRecord.SetRaw("created", created)
+				if err := txApp.SaveNoValidate(proxmoxStatsRecord); err != nil {
+					return err
+				}
 			}
 			// Like live records, keep stopped containers out of the history.
 			running := slices.DeleteFunc(slices.Clone(sample.Containers), func(c *container.Stats) bool {

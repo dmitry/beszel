@@ -14,7 +14,7 @@ const rollupInterval = 10 * time.Minute
 // backfillTickSlack covers records the rollup job creates a moment after its tick.
 const backfillTickSlack = 30 * time.Second
 
-// BackfillLongerRecords creates the longer system and container records that a
+// BackfillLongerRecords creates the longer system, container and Proxmox records that a
 // system missed between from and to, after the hub stored 1m records the agent
 // buffered while it was unreachable. It replays the rollup job at each of its
 // ticks in that range, with the same rules, but only for this system, and only
@@ -23,7 +23,7 @@ func (rm *RecordManager) BackfillLongerRecords(systemId string, from, to time.Ti
 	tiers := longerRecordTiers()
 	return rm.app.RunInTransaction(func(txApp core.App) error {
 		var collections []*core.Collection
-		for _, name := range []string{"system_stats", "container_stats"} {
+		for _, name := range []string{"system_stats", "container_stats", "pve_stats"} {
 			collection, err := txApp.FindCachedCollectionByNameOrId(name)
 			if err != nil {
 				return err
@@ -74,6 +74,8 @@ func (rm *RecordManager) BackfillLongerRecords(systemId string, from, to time.Ti
 						longerRecord.Set("stats", AverageSystemStats(shorterRecords))
 					case "container_stats":
 						longerRecord.Set("stats", AverageContainerStats(shorterRecords))
+					case "pve_stats":
+						longerRecord.Set("stats", AverageProxmoxStats(shorterRecords))
 					}
 					created, err := types.ParseDateTime(tick)
 					if err != nil {
